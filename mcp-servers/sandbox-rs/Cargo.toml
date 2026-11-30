@@ -6,7 +6,7 @@ edition = "2024"
 [dependencies]
 anyhow = "1.0.104"
 libc = "0.2.189"
-rlimit = "0.11.0"
+rlimit = "0.12.0"
 rmcp = { version = "3.12.0", default-features = false, features = ["server", "transport-io", "macros"] }
 schemars = "1.2.2"
 serde = { version = "1.0.229", features = ["derive"] }
