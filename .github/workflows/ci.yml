@@ -151,10 +151,14 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Install
         run: pip install -e ".[dev]"
+      # CVE-2026-137940 affects every Pillow release through 13.0.0, and no
+      # patched release is on PyPI yet. mathkb sends only text to voyageai,
+      # and neither package calls ImageMath, the sole vulnerable API. Remove
+      # this exception once Pillow 13.1.0 is available and resolved here.
       - name: Audit dependencies
         run: |
           pip install pip-audit
-          pip-audit --local
+          pip-audit --local --ignore-vuln CVE-2026-137940
       - name: Ruff
         run: ruff check .
       # No Docker/Qdrant and no VOYAGE_API_KEY needed: tests use qdrant-client's
