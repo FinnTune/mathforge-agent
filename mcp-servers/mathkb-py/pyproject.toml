@@ -11,7 +11,7 @@ version = "0.1.0"
 description = "MCP server exposing search_math_knowledge (Qdrant + Voyage embeddings)"
 requires-python = ">=3.11"
 dependencies = [
-    "mcp==2.3.0",
+    "mcp==2.4.1",
     "qdrant-client==1.20.1",
     "voyageai==0.6.1",
     # See agent-core/pyproject.toml's identical pin for why this is needed
