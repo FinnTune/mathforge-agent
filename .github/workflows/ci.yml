@@ -41,7 +41,7 @@ jobs:
       - name: Pytest
         env:
           # load_settings() requires a non-empty key; tests mock the LLM, not the API.
-          ANTHROPIC_API_KEY: dummy-for-ci
+          BERGET_API_KEY: dummy-for-ci
         run: pytest -q
 
   sandbox-rs:
@@ -111,7 +111,7 @@ jobs:
   # Builds both Dockerfiles (added in Phase 8) on every push — a broken
   # Dockerfile (e.g. the PATH/venv bug this job would have caught) otherwise
   # only surfaces via a manual `docker compose build`. Build-only, no run:
-  # running `agent`'s image needs a real ANTHROPIC_API_KEY, out of scope
+  # running `agent`'s image needs real LLM credentials, out of scope
   # here — the other jobs above already cover the underlying code.
   docker-build:
     runs-on: ubuntu-latest

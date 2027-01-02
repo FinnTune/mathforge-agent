@@ -1,4 +1,4 @@
-# MathForge — LangGraph + Claude math and code agent
+# MathForge — provider-neutral LangGraph math and code agent
 
 MathForge solves math and coding problems by generating Python, running it in
 a hardened sandbox, grounding answers in a retrieved knowledge base, and
@@ -23,7 +23,7 @@ flowchart LR
     CLI[CLI] --> Gateway
     Discord[Discord bot] --> Gateway
     Gateway[gateway-rs — auth, rate limit] --> Server
-    Server[grpc_server.py — LangGraph agent] --> Claude(["Claude API"])
+    Server[grpc_server.py — LangGraph agent] --> LLM(["Configured LLM provider"])
     Server -->|MCP / stdio| Sandbox[sandbox-rs — execute_python]
     Server -->|MCP / stdio| Mathkb[mathkb-py — search_math_knowledge]
     Mathkb --> Qdrant[("Qdrant")]
@@ -67,7 +67,7 @@ see [Rust gRPC gateway](#rust-grpc-gateway).
 ## Security model
 
 - **Not a cryptographic sandbox.** Untrusted code still runs as your user on your machine, with filesystem access under the chosen workspace and whatever the Python standard library allows.
-- **Process isolation + resource limits (`mcp-servers/sandbox-rs`):** a fresh interpreter per run, a stripped environment (no `ANTHROPIC_API_KEY` in the child), and — applied via `setrlimit` in the child before `exec`, not just a wall-clock timeout — a CPU-time cap, a memory (`RLIMIT_AS`) cap, and an open-file cap. On timeout the whole process group is killed, not just the direct child, so a script's own subprocesses can't outlive it. Captured output is read with a running cap rather than buffered to EOF then truncated, bounding the parent's memory regardless of how much the child tries to write.
+- **Process isolation + resource limits (`mcp-servers/sandbox-rs`):** a fresh interpreter per run, a stripped environment (no LLM API keys in the child), and — applied via `setrlimit` in the child before `exec`, not just a wall-clock timeout — a CPU-time cap, a memory (`RLIMIT_AS`) cap, and an open-file cap. On timeout the whole process group is killed, not just the direct child, so a script's own subprocesses can't outlive it. Captured output is read with a running cap rather than buffered to EOF then truncated, bounding the parent's memory regardless of how much the child tries to write.
 - **Deliberately not relying on `RLIMIT_NPROC`** as a fork-bomb guard — on Linux it caps the real UID's total process count system-wide, not the child's subtree, so it's the wrong tool here.
 - **Fork-bomb guard via cgroup v2 `pids.max`** (`mcp-servers/sandbox-rs/src/cgroup.rs`): the correct per-subtree limit `RLIMIT_NPROC` can't provide. Opportunistic, not required — it needs the sandbox process to already be sitting in a *delegated* cgroup v2 subtree (true under a normal systemd user session; **not** guaranteed in containers without delegation, non-systemd init, or non-Linux). Falls back to the rlimits/process-group protections above alone when cgroups aren't usable on the host — never fails a run because of this. On timeout, also SIGKILLs the whole cgroup (`cgroup.kill`), which is stronger than the process-group kill alone since it catches anything that escaped the group (e.g. via `setsid()`). `MATHFORGE_SANDBOX_MAX_PROCESSES` (default 64).
 - **Stronger isolation** (containers, gVisor, remote sandboxes) is recommended if you accept **arbitrary** prompts or untrusted users.
@@ -84,7 +84,7 @@ one piece at a time).
 git clone https://github.com/yourusername/mathforge-agent.git
 cd mathforge-agent
 cp .env.example .env
-# Fill in ANTHROPIC_API_KEY (required), VOYAGE_API_KEY (optional, for RAG),
+# Fill in BERGET_API_KEY (required by default), VOYAGE_API_KEY (optional, for RAG),
 # and MATHFORGE_GATEWAY_API_KEYS (required — pick any string; the `cli`
 # service below needs the same value in MATHFORGE_GRPC_API_KEY).
 
@@ -127,7 +127,7 @@ python3 -m venv .venv && source .venv/bin/activate
 pip install -e "./agent-core[dev]"
 bash scripts/generate_proto.sh
 cp .env.example .env
-# Set ANTHROPIC_API_KEY and VOYAGE_API_KEY in .env, and point MATHFORGE_SANDBOX_PYTHON
+# Set BERGET_API_KEY and VOYAGE_API_KEY in .env, and point MATHFORGE_SANDBOX_PYTHON
 # at the venv from step 1:
 #   MATHFORGE_SANDBOX_PYTHON=mcp-servers/sandbox-rs/.venv/bin/python
 
@@ -214,7 +214,7 @@ START → planner ⇄ tools           planner reasons and calls execute_python /
 - **verifier** — a separate LLM call that reviews the planner's tool outputs and summary for correctness/completeness, forced into a structured `sufficient`/`feedback` decision via tool-calling. If insufficient, it sends feedback back to the planner for another pass — capped at `MATHFORGE_VERIFICATION_MAX_ATTEMPTS` (default 2) so a persistently unsatisfied verifier still terminates instead of looping forever.
 - **responder** — a separate LLM call, not tool-bound, that writes the actual friendly, cited, user-facing final answer from the full transcript.
 
-This means a single user turn can involve multiple Claude calls (planner → tools → planner → verifier → \[planner again, if the verifier pushed back] → responder) before you see a reply — run with `--verbose` to watch each step.
+This means a single user turn can involve multiple LLM calls (planner → tools → planner → verifier → \[planner again, if the verifier pushed back] → responder) before you see a reply — run with `--verbose` to watch each step.
 
 ## gRPC service
 
@@ -383,14 +383,89 @@ not scraped/copied docs, so there's no licensing question) embedded with
 - **Try it:** ask something close to one of the corpus notes, e.g. `What does scipy.integrate.quad return, and how do I check its accuracy?` — `--verbose` shows the raw retrieved snippet(s) with source/section/score, and the final answer cites the source file.
 - **Graceful degradation:** if Qdrant is unreachable or `VOYAGE_API_KEY` is unset/invalid, `search_math_knowledge` still loads as a tool (listing tool schemas doesn't touch Voyage) but returns a clear error string when called — `langchain-mcp-adapters` surfaces this as a normal tool result, not a crash, so the model just explains it couldn't check its notes and answers from `execute_python` alone.
 
+## LLM providers
+
+The agent uses LangChain's `BaseChatModel` interface and
+[`init_chat_model`](https://reference.langchain.com/python/langchain/chat_models/base/init_chat_model),
+so changing providers does not change the planner, tools, verifier, responder, or
+streaming code. The selected model **must support tool calling**; text-only models
+cannot run this agent graph.
+
+### Berget AI (default)
+
+The default configuration uses Berget's OpenAI-compatible API with Kimi K3.1 Pro:
+
+```dotenv
+MATHFORGE_LLM_PROVIDER=berget
+BERGET_API_KEY=your_berget_api_key
+MATHFORGE_MODEL=moonshotai/Kimi-K3.1-Pro
+MATHFORGE_LLM_BASE_URL=https://api.berget.ai/v1
+```
+
+The last two lines are optional because they are the Berget defaults. Other Berget
+models can be selected by changing `MATHFORGE_MODEL`, provided they support function
+calling.
+
+### Any OpenAI-compatible service
+
+This covers services such as OpenRouter, vLLM, LM Studio, and Ollama's
+OpenAI-compatible endpoint:
+
+```dotenv
+MATHFORGE_LLM_PROVIDER=openai-compatible
+MATHFORGE_LLM_BASE_URL=http://localhost:11434/v1
+MATHFORGE_LLM_API_KEY=not-required
+MATHFORGE_MODEL=your-tool-capable-model
+```
+
+Use the service's real API key instead of `not-required` when it requires one. For a
+keyless local endpoint, `MATHFORGE_LLM_API_KEY` may also be omitted. The base URL
+must be the API root (normally ending in `/v1`), not the full `/chat/completions`
+URL.
+
+OpenAI itself is available as a named preset:
+
+```dotenv
+MATHFORGE_LLM_PROVIDER=openai
+OPENAI_API_KEY=your_openai_api_key
+MATHFORGE_MODEL=gpt-4o-mini
+```
+
+### Native LangChain providers
+
+Set `MATHFORGE_LLM_PROVIDER` to a provider supported by `init_chat_model` and install
+its integration package. For example:
+
+```bash
+pip install langchain-google-genai
+```
+
+```dotenv
+MATHFORGE_LLM_PROVIDER=google_genai
+MATHFORGE_MODEL=your-gemini-model
+GOOGLE_API_KEY=your_google_api_key
+```
+
+The same pattern applies to providers such as `ollama`, `bedrock_converse`, `groq`,
+and `mistralai`. Credentials not set through `MATHFORGE_LLM_API_KEY` are resolved by
+the provider's own SDK (useful for AWS credentials and other non-key authentication).
+
+For backward compatibility, if `MATHFORGE_LLM_PROVIDER` is unset and only
+`ANTHROPIC_API_KEY` is present, MathForge selects `anthropic` with the previous
+`claude-sonnet-4-6` default. New configurations should set the provider explicitly.
+
 ## Configuration
 
 See `.env.example`. Notable variables:
 
 | Variable | Role |
 |----------|------|
-| `ANTHROPIC_API_KEY` | Required for the chat model. |
-| `MATHFORGE_MODEL` | Claude model id (default `claude-sonnet-4-6`). |
+| `MATHFORGE_LLM_PROVIDER` | `berget` (default), `openai-compatible`, `openai`, or a native LangChain provider name. |
+| `BERGET_API_KEY` | Required for the default Berget provider. |
+| `MATHFORGE_LLM_API_KEY` | Provider-neutral credential override; used for OpenAI-compatible services. |
+| `MATHFORGE_LLM_BASE_URL` | API root for Berget or another OpenAI-compatible service. |
+| `MATHFORGE_MODEL` | Provider's model id (default `moonshotai/Kimi-K3.1-Pro` for Berget). |
+| `ANTHROPIC_API_KEY` | Legacy/native Anthropic credential; Anthropic is inferred if this is the only LLM configuration. |
 | `MATHFORGE_TEMPERATURE` | Sampling temperature. |
 | `MATHFORGE_MAX_TOKENS` | Optional cap on completion tokens. |
 | `MATHFORGE_RECURSION_LIMIT` | LangGraph node-visit budget for the whole graph. |
@@ -469,7 +544,7 @@ Recommended safety settings in `.env`:
 bash scripts/generate_proto.sh
 cd agent-core
 ruff check .
-ANTHROPIC_API_KEY=dummy-for-ci pytest -q
+BERGET_API_KEY=dummy-for-ci pytest -q
 
 # mcp-servers/sandbox-rs (Rust) — needs MATHFORGE_SANDBOX_PYTHON set to a
 # python3 with numpy/sympy/matplotlib/scipy (see its requirements.txt)

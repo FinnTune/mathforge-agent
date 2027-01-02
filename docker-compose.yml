@@ -1,8 +1,8 @@
 # Local infra + the app itself. `docker compose up -d qdrant agent gateway`
 # runs the whole stack; `docker compose run --rm ingest` embeds the RAG
 # corpus once; `docker compose run --rm cli` talks to it interactively.
-# Requires `.env` (copy from `.env.example`) with at least ANTHROPIC_API_KEY
-# and MATHFORGE_GATEWAY_API_KEYS set — see README "Docker".
+# Requires `.env` (copy from `.env.example`) with LLM credentials
+# (BERGET_API_KEY by default) and MATHFORGE_GATEWAY_API_KEYS — see README "Docker".
 services:
   qdrant:
     image: qdrant/qdrant:v1.19.0 # kept in step with qdrant-client's pin in mcp-servers/mathkb-py/pyproject.toml
@@ -54,7 +54,7 @@ services:
     env_file: .env
     environment:
       # Overrides .env's localhost default for the compose network — the
-      # other QDRANT_* / VOYAGE_* / ANTHROPIC_API_KEY vars come from env_file.
+      # other QDRANT_* / VOYAGE_* / LLM credential vars come from env_file.
       QDRANT_URL: http://qdrant:6333
       MATHFORGE_OTLP_ENDPOINT: http://jaeger:4317
     depends_on:

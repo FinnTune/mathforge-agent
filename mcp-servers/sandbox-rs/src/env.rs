@@ -1,7 +1,7 @@
 //! Builds the minimal environment for the sandboxed Python child.
 //!
 //! Deliberately not a copy of the parent's `env::vars()` — that would leak
-//! `ANTHROPIC_API_KEY` and any other credentials into model-generated code.
+//! LLM API keys and any other credentials into model-generated code.
 //! `HOME` points at the workspace so libraries that write under `$HOME` stay
 //! inside the project tree; `MPLCONFIGDIR` must be writable for Matplotlib.
 
