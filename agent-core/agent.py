@@ -22,7 +22,7 @@ job:
   output is ``messages[-1]``, same as before this rewrite.
 
 ``build_agent_graph(..., llm=...)`` accepts an optional model for tests
-(``tests.helpers.ScriptedToolModel``) so CI does not call Anthropic. Because
+(``tests.helpers.ScriptedToolModel``) so CI does not call an LLM API. Because
 every node shares one model instance, a scripted test just needs one
 ``AIMessage`` per node visited, in call order (planner, [verifier, planner]*,
 verifier, responder) — see ``tests/test_agent.py``.
@@ -48,7 +48,7 @@ from __future__ import annotations
 
 import logging
 
-from langchain_anthropic import ChatAnthropic
+from langchain.chat_models import init_chat_model
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.tools import BaseTool
@@ -121,15 +121,28 @@ class AgentState(MessagesState):
 
 
 def build_llm(settings: Settings) -> BaseChatModel:
-    """Instantiate the production Anthropic chat model from ``Settings``."""
+    """Instantiate any LangChain-supported chat model from ``Settings``."""
+    # Berget and other OpenAI-compatible services share the OpenAI integration;
+    # their distinct endpoint and model id come from Settings.
+    provider = settings.llm_provider
+    if provider in {"berget", "openai-compatible", "openai_compatible"}:
+        provider = "openai"
+
     params: dict = {
         "model": settings.model,
+        "model_provider": provider,
         "temperature": settings.temperature,
-        "api_key": settings.anthropic_api_key,
     }
+    if settings.llm_api_key is not None:
+        params["api_key"] = settings.llm_api_key
+    elif settings.llm_provider in {"openai-compatible", "openai_compatible"}:
+        # The OpenAI SDK requires a credential even when a local server does not.
+        params["api_key"] = "not-required"
+    if settings.llm_base_url is not None:
+        params["base_url"] = settings.llm_base_url
     if settings.max_tokens is not None:
         params["max_tokens"] = settings.max_tokens
-    return ChatAnthropic(**params)
+    return init_chat_model(**params)
 
 
 def build_agent_graph(
@@ -143,7 +156,7 @@ def build_agent_graph(
     Args:
         settings: Used for logging, default LLM construction, and the
             verifier's retry cap (``verification_max_attempts``).
-        llm: If provided, used instead of ``ChatAnthropic`` (testing / mocking).
+        llm: If provided, used instead of the configured chat model (testing / mocking).
         tools: Tool list for the planner. Production callers resolve this via
             ``mcp_client.load_mcp_tools`` (async, so it can't default here);
             tests pass stand-ins. Required — raises if omitted.
@@ -171,9 +184,8 @@ def build_agent_graph(
 
     async def verifier(state: AgentState) -> Command:
         # The transcript so far ends on the planner's own (assistant-role)
-        # draft — Claude requires the last message to be user-role to
-        # generate a fresh turn (it's not "prefill"-capable), so an explicit
-        # trailing HumanMessage is required here, not just a nicety.
+        # draft. A trailing user turn works consistently across providers and
+        # is required by APIs that do not support assistant prefill.
         messages = [
             SystemMessage(VERIFIER_SYSTEM_PROMPT),
             *state["messages"],
@@ -195,9 +207,8 @@ def build_agent_graph(
         )
 
     async def responder(state: AgentState) -> dict:
-        # Same reasoning as verifier: the transcript ends on the planner's
-        # own draft (assistant-role), so a trailing HumanMessage is required
-        # for Claude to generate a fresh turn here, not just style.
+        # As in the verifier, end on a user turn for consistent behavior
+        # across providers, including those without assistant prefill.
         messages = [
             SystemMessage(RESPONDER_SYSTEM_PROMPT),
             *state["messages"],
@@ -222,7 +233,9 @@ def build_agent_graph(
 
     compiled = graph.compile(checkpointer=checkpointer)
     logger.info(
-        "MathForge agent graph built (model=%s, tools=%s, memory=%s, verification_max_attempts=%d)",
+        "MathForge agent graph built (provider=%s, model=%s, tools=%s, memory=%s, "
+        "verification_max_attempts=%d)",
+        settings.llm_provider,
         settings.model,
         [t.name for t in tools],
         checkpointer is not None,

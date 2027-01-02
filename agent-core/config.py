@@ -59,7 +59,9 @@ def _env_float(key: str, default: float) -> float:
 class Settings:
     """Resolved configuration for the chat model, agent graph, and sandbox."""
 
-    anthropic_api_key: str
+    llm_provider: str
+    llm_api_key: str | None
+    llm_base_url: str | None
     model: str
     temperature: float
     max_tokens: int | None
@@ -101,23 +103,74 @@ class Settings:
     otlp_endpoint: str | None
 
 
+def _load_llm_settings() -> tuple[str, str | None, str | None, str]:
+    """Resolve provider-neutral LLM configuration, including legacy Anthropic setups."""
+    provider = os.getenv("MATHFORGE_LLM_PROVIDER", "").strip().lower()
+    if provider == "openai_compatible":
+        provider = "openai-compatible"
+    if not provider:
+        # Existing installations only have ANTHROPIC_API_KEY. Keep those working
+        # while making Berget the default for new installations.
+        generic_or_berget_key = os.getenv("MATHFORGE_LLM_API_KEY") or os.getenv(
+            "BERGET_API_KEY"
+        )
+        if not generic_or_berget_key and os.getenv("ANTHROPIC_API_KEY"):
+            provider = "anthropic"
+        elif not generic_or_berget_key and os.getenv("OPENAI_API_KEY"):
+            provider = "openai"
+        else:
+            provider = "berget"
+
+    key_env = {
+        "berget": "BERGET_API_KEY",
+        "anthropic": "ANTHROPIC_API_KEY",
+        "openai": "OPENAI_API_KEY",
+    }.get(provider)
+    key = os.getenv("MATHFORGE_LLM_API_KEY", "").strip()
+    if not key and key_env:
+        key = os.getenv(key_env, "").strip()
+    if key_env and not key:
+        msg = (
+            f"{key_env} is not set for LLM provider '{provider}'. Set {key_env} or "
+            "MATHFORGE_LLM_API_KEY in .env (see .env.example)."
+        )
+        raise ValueError(msg)
+
+    base_url = os.getenv("MATHFORGE_LLM_BASE_URL", "").strip()
+    if not base_url and provider == "berget":
+        base_url = "https://api.berget.ai/v1"
+    if provider == "openai-compatible" and not base_url:
+        msg = "MATHFORGE_LLM_BASE_URL is required for the 'openai-compatible' provider."
+        raise ValueError(msg)
+
+    default_model = {
+        "berget": "moonshotai/Kimi-K3.1-Pro",
+        "anthropic": "claude-sonnet-4-6",
+        "openai": "gpt-4o-mini",
+    }.get(provider, "")
+    model = os.getenv("MATHFORGE_MODEL", "").strip() or default_model
+    if not model:
+        msg = f"MATHFORGE_MODEL is required for LLM provider '{provider}'."
+        raise ValueError(msg)
+
+    return provider, key or None, base_url or None, model
+
+
 def load_settings() -> Settings:
     """Read settings from the environment.
 
     Raises:
-        ValueError: If ``ANTHROPIC_API_KEY`` is missing or whitespace-only.
+        ValueError: If the selected LLM provider is missing required configuration.
     """
-    key = os.getenv("ANTHROPIC_API_KEY", "").strip()
-    if not key:
-        msg = "ANTHROPIC_API_KEY is not set. Copy .env.example to .env and add your key."
-        raise ValueError(msg)
-
+    llm_provider, llm_api_key, llm_base_url, model = _load_llm_settings()
     max_tokens_raw = os.getenv("MATHFORGE_MAX_TOKENS", "").strip()
     max_tokens = int(max_tokens_raw) if max_tokens_raw else None
 
     return Settings(
-        anthropic_api_key=key,
-        model=os.getenv("MATHFORGE_MODEL", "claude-sonnet-4-6"),
+        llm_provider=llm_provider,
+        llm_api_key=llm_api_key,
+        llm_base_url=llm_base_url,
+        model=model,
         temperature=_env_float("MATHFORGE_TEMPERATURE", 0.0),
         max_tokens=max_tokens,
         recursion_limit=_env_int("MATHFORGE_RECURSION_LIMIT", 40),

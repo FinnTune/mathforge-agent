@@ -10,8 +10,10 @@
 # invokes (MATHFORGE_SANDBOX_PYTHON); see mcp-servers/sandbox-rs/requirements.txt.
 
 langgraph==1.2.25
+langchain==1.5.3
+langchain-openai==1.8.11
 langchain-anthropic==1.9.1
-langchain-core>=1.6.2,<2
+langchain-core>=1.9.4,<2
 python-dotenv==1.2.4
 discord.py>=2.4,<3
 langchain-mcp-adapters==0.3.2

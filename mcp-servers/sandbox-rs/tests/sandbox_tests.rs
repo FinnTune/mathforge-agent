@@ -61,19 +61,22 @@ async fn timeout_stops_infinite_loop() {
 }
 
 #[tokio::test]
-async fn child_cannot_see_parent_anthropic_key() {
+async fn child_cannot_see_parent_llm_api_key() {
     // SAFETY: test-only, single-threaded w.r.t. this env var within this process.
     unsafe {
-        std::env::set_var("ANTHROPIC_API_KEY", "super-secret-key");
+        std::env::set_var("MATHFORGE_LLM_API_KEY", "super-secret-key");
     }
     let dir = tempfile::tempdir().unwrap();
     let code = "import os\n\
-                keys = [k for k in os.environ if 'ANTHROPIC' in k.upper()]\n\
+                keys = [k for k in os.environ if 'LLM_API_KEY' in k.upper()]\n\
                 print('FOUND:' + ','.join(sorted(keys)))";
     let out = run_python_code_isolated(code, &test_config(dir.path())).await;
     assert!(out.contains("FOUND:"), "unexpected output: {out}");
     let after = out.split("FOUND:").nth(1).unwrap_or_default();
-    assert!(!after.contains("ANTHROPIC"), "key leaked into child env: {out}");
+    assert!(
+        !after.contains("LLM_API_KEY"),
+        "key leaked into child env: {out}"
+    );
 }
 
 #[tokio::test]

@@ -5,7 +5,7 @@ methods/generators (no network) against a real compiled graph backed by
 ``ScriptedToolModel`` — same pattern as ``tests/test_agent.py``. One test
 spins up a real ``grpc.aio`` server + client on an ephemeral port to prove
 the actual proto/transport wiring works, not just the servicer's Python
-logic, without touching the real Anthropic API.
+logic, without touching a real LLM API.
 """
 
 from __future__ import annotations
@@ -87,7 +87,7 @@ async def test_chat_reconstructs_streamed_tool_call_from_chunks(dummy_settings) 
     own `.tool_calls` is a misleading partial reconstruction (e.g. name
     present but args={}, or name empty) until they're all summed via `+`.
     Naively emitting a tool_call event per chunk (the original bug, caught
-    live against the real Anthropic API, not by the ScriptedToolModel-based
+    live against a real provider API, not by the ScriptedToolModel-based
     tests above) produced several garbled events for one real call.
     """
     model = ScriptedStreamingToolModel(

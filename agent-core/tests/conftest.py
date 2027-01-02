@@ -11,8 +11,10 @@ from config import Settings
 def dummy_settings(tmp_path) -> Settings:
     """Valid ``Settings`` for building an agent with a fake tool (no MCP server involved)."""
     return Settings(
-        anthropic_api_key="test-key-not-used",
-        model="claude-sonnet-4-6",
+        llm_provider="berget",
+        llm_api_key="test-key-not-used",
+        llm_base_url="https://api.berget.ai/v1",
+        model="moonshotai/Kimi-K3.1-Pro",
         temperature=0.0,
         max_tokens=None,
         recursion_limit=15,

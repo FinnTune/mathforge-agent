@@ -1,6 +1,6 @@
 """Tests for ``agent.build_agent_graph`` and ``build_llm``.
 
-Uses ``ScriptedToolModel`` so no Anthropic API calls occur. Every node
+Uses ``ScriptedToolModel`` so no external LLM API calls occur. Every node
 (planner, verifier, responder) shares one model instance, so a scripted test
 scripts one ``AIMessage`` per node visited, in call order — see the module
 docstring in ``agent.py`` for why.
@@ -146,15 +146,67 @@ async def test_graph_verifier_cap_prevents_infinite_loop(dummy_settings) -> None
     assert result["verification_attempts"] == 0
 
 
-def test_build_llm_uses_max_tokens(dummy_settings) -> None:
+def test_build_llm_configures_berget_through_openai_integration(dummy_settings) -> None:
     from agent import build_llm
 
     s = replace(dummy_settings, max_tokens=123)
-    with patch("agent.ChatAnthropic", autospec=True) as mock_cls:
-        mock_cls.return_value = MagicMock()
+    with patch("agent.init_chat_model", autospec=True) as mock_factory:
+        mock_factory.return_value = MagicMock()
         build_llm(s)
-        kwargs = mock_cls.call_args.kwargs
-        assert kwargs["max_tokens"] == 123
+
+    mock_factory.assert_called_once_with(
+        model="moonshotai/Kimi-K3.1-Pro",
+        model_provider="openai",
+        temperature=0.0,
+        api_key="test-key-not-used",
+        base_url="https://api.berget.ai/v1",
+        max_tokens=123,
+    )
+
+
+def test_build_llm_supports_openai_compatible_server_without_key(dummy_settings) -> None:
+    from agent import build_llm
+
+    s = replace(
+        dummy_settings,
+        llm_provider="openai-compatible",
+        llm_api_key=None,
+        llm_base_url="http://localhost:11434/v1",
+        model="tool-capable-local-model",
+        max_tokens=None,
+    )
+    with patch("agent.init_chat_model", autospec=True) as mock_factory:
+        mock_factory.return_value = MagicMock()
+        build_llm(s)
+
+    assert mock_factory.call_args.kwargs == {
+        "model": "tool-capable-local-model",
+        "model_provider": "openai",
+        "temperature": 0.0,
+        "api_key": "not-required",
+        "base_url": "http://localhost:11434/v1",
+    }
+
+
+def test_build_llm_passes_native_provider_through(dummy_settings) -> None:
+    from agent import build_llm
+
+    s = replace(
+        dummy_settings,
+        llm_provider="google_genai",
+        llm_api_key=None,
+        llm_base_url=None,
+        model="gemini-test",
+    )
+    with patch("agent.init_chat_model", autospec=True) as mock_factory:
+        mock_factory.return_value = MagicMock()
+        build_llm(s)
+
+    mock_factory.assert_called_once_with(
+        model="gemini-test",
+        model_provider="google_genai",
+        temperature=0.0,
+    )
 
 
 def _direct_answer_script(text: str) -> list[AIMessage]:
